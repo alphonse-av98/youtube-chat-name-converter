@@ -6,17 +6,56 @@
     return;
   }
 
-  const { STORAGE_KEYS, MESSAGES } = ns.constants;
+  const { FETCH, STORAGE_KEYS, MESSAGES } = ns.constants;
   const { storage, cache: cacheModule, fetcher: fetcherModule, chat: chatModule } = ns;
+
+  function sendRuntimeMessage(message) {
+    if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
+      return Promise.resolve(null);
+    }
+
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(message, (response) => {
+          if (chrome.runtime && chrome.runtime.lastError) {
+            resolve(null);
+            return;
+          }
+          resolve(response || null);
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  }
 
   function init() {
     if (!window.location.href.includes('live_chat')) {
       return;
     }
 
+    // On studio.youtube.com, fetching www.youtube.com directly is blocked by CORS,
+    // so delegate network requests to the background service worker.
+    const isCrossOrigin = window.location.origin !== FETCH.YOUTUBE_ORIGIN;
+
     const cache = cacheModule.createChannelNameCache();
-    const fetcher = fetcherModule.createChannelNameFetcher({ cache });
-    const controller = chatModule.createChatController({ cache, fetcher });
+    const fetcher = fetcherModule.createChannelNameFetcher({
+      cache,
+      remoteFetchChannelName: isCrossOrigin
+        ? (handle) =>
+            sendRuntimeMessage({ type: MESSAGES.FETCH_CHANNEL_NAME, handle }).then(
+              (res) => (res && res.channelName) || null
+            )
+        : null,
+    });
+    const controller = chatModule.createChatController({
+      cache,
+      fetcher,
+      resolveVideoOwner: (videoId) =>
+        sendRuntimeMessage({ type: MESSAGES.RESOLVE_VIDEO_OWNER, videoId }).then(
+          (res) => (res && res.channelHandle) || null
+        ),
+    });
 
     // Clean up legacy localStorage entries from v1 and expired chrome.storage cache entries
     cacheModule.cleanupLegacyLocalStorage();
@@ -55,15 +94,36 @@
       });
     }
 
-    // Answer context queries from the toolbar popup (requires no extra permissions)
+    // Answer context queries from the toolbar popup (resolving ?v=<videoId> on Studio/popout chat)
     if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
       chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         if (request && request.type === MESSAGES.GET_CONTEXT) {
-          sendResponse({
-            channelHandle: controller.getCurrentChannelHandle(),
-            isActive: controller.canConvertNow(),
-          });
+          const immediateHandle = controller.getCurrentChannelHandle();
+          if (immediateHandle) {
+            sendResponse({
+              channelHandle: immediateHandle,
+              isActive: controller.canConvertNow(),
+            });
+            return false;
+          }
+
+          controller.ensureChannelHandleResolved().then(
+            (channelHandle) => {
+              sendResponse({
+                channelHandle,
+                isActive: controller.canConvertNow(),
+              });
+            },
+            () => {
+              sendResponse({
+                channelHandle: null,
+                isActive: controller.canConvertNow(),
+              });
+            }
+          );
+          return true;
         }
+        return false;
       });
     }
 
