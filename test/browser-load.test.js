@@ -237,6 +237,47 @@ test('browser-load: manifest icons exist and popup.html scripts load cleanly in 
 
   assert.ok(sandbox.YCNC.storage);
 
+  // Verify YouTube Studio live chat matches and background service worker loading
+  const matches = manifest.content_scripts[0].matches || [];
+  assert.ok(matches.includes('https://studio.youtube.com/live_chat*'));
+  assert.ok(matches.includes('https://studio.youtube.com/live_chat_replay*'));
+
+  const swRelPath = manifest.background && manifest.background.service_worker;
+  assert.ok(swRelPath, 'Missing background.service_worker in manifest.json');
+  const swFullPath = path.join(ROOT_DIR, swRelPath);
+  assert.ok(fs.existsSync(swFullPath), `Missing service worker: ${swRelPath}`);
+
+  const swDir = path.dirname(swFullPath);
+  let swListenerRegistered = false;
+  const swSandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    URL,
+    chrome: {
+      runtime: {
+        onMessage: {
+          addListener() {
+            swListenerRegistered = true;
+          },
+        },
+      },
+    },
+    importScripts(...relPaths) {
+      for (const rel of relPaths) {
+        const target = path.resolve(swDir, rel);
+        assert.ok(fs.existsSync(target), `Missing importScripts target: ${rel}`);
+        vm.runInContext(fs.readFileSync(target, 'utf8'), swContext, { filename: rel });
+      }
+    },
+  };
+  swSandbox.globalThis = swSandbox;
+  swSandbox.self = swSandbox;
+  const swContext = vm.createContext(swSandbox);
+  vm.runInContext(fs.readFileSync(swFullPath, 'utf8'), swContext, { filename: swRelPath });
+  assert.ok(swSandbox.YCNC.serviceWorker);
+  assert.equal(swListenerRegistered, true);
+
   // Guard against CSS display rules overriding the HTML [hidden] attribute
   const optionsCss = fs.readFileSync(path.join(ROOT_DIR, 'options.css'), 'utf8');
   const popupCss = fs.readFileSync(path.join(ROOT_DIR, 'popup.css'), 'utf8');

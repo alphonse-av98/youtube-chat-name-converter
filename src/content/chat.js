@@ -30,6 +30,44 @@
     return null;
   }
 
+  const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{6,20}$/;
+  const STUDIO_VIDEO_PATH_REGEX = /^\/video\/([a-zA-Z0-9_-]{6,20})(?:\/|$)/;
+
+  function extractVideoIdFromUrlParts(search, pathname) {
+    if (search) {
+      const params = new URLSearchParams(search);
+      const videoId = params.get('v');
+      if (videoId && VIDEO_ID_REGEX.test(videoId)) return videoId;
+    }
+    if (pathname) {
+      const match = pathname.match(STUDIO_VIDEO_PATH_REGEX);
+      if (match) return match[1];
+    }
+    return null;
+  }
+
+  function extractVideoIdFromLocation(win) {
+    try {
+      const targetWin = win || (typeof window !== 'undefined' ? window : null);
+      if (!targetWin || !targetWin.location) return null;
+
+      const direct = extractVideoIdFromUrlParts(
+        targetWin.location.search,
+        targetWin.location.pathname
+      );
+      if (direct) return direct;
+
+      // Fallback for same-origin YouTube Studio parent (e.g. /video/<id>/livestreaming)
+      if (targetWin.parent && targetWin.parent !== targetWin) {
+        const parentLoc = targetWin.parent.location;
+        return extractVideoIdFromUrlParts(parentLoc.search, parentLoc.pathname);
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   /**
    * Attempts to detect the current channel's handle from the parent YouTube watch page.
    * Returns null for popout chat or if the owner element has not rendered yet.
@@ -156,6 +194,7 @@
     const win = options.window || (typeof window !== 'undefined' ? window : null);
     const cache = options.cache;
     const fetcher = options.fetcher;
+    const resolveVideoOwner = options.resolveVideoOwner || null;
     const MutationObserverImpl =
       options.MutationObserver || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
     const setTimeoutImpl = options.setTimeout || setTimeout;
@@ -164,6 +203,8 @@
     let enabled = true;
     let allowedHandles = null;
     let cachedOwnerHandle = null;
+    let ownerLookupPromise = null;
+    let ownerLookupAttempted = false;
     let chatContainer = null;
     let observer = null;
     let initTimer = null;
@@ -178,6 +219,43 @@
         cachedOwnerHandle = detected;
       }
       return cachedOwnerHandle;
+    }
+
+    async function ensureChannelHandleResolved() {
+      const current = getCurrentChannelHandle();
+      if (current) return current;
+      if (typeof resolveVideoOwner !== 'function') return null;
+
+      if (ownerLookupPromise) {
+        return ownerLookupPromise;
+      }
+      if (ownerLookupAttempted) {
+        return cachedOwnerHandle;
+      }
+
+      const videoId = extractVideoIdFromLocation(win);
+      if (!videoId) {
+        return null;
+      }
+
+      ownerLookupAttempted = true;
+      ownerLookupPromise = Promise.resolve()
+        .then(() => resolveVideoOwner(videoId))
+        .then((handle) => {
+          if (handle) {
+            cachedOwnerHandle = handle;
+            if (!stopped) {
+              applyCurrentSettings();
+            }
+          }
+          return cachedOwnerHandle;
+        })
+        .catch(() => null)
+        .finally(() => {
+          ownerLookupPromise = null;
+        });
+
+      return ownerLookupPromise;
     }
 
     function canConvertNow() {
@@ -225,6 +303,12 @@
     function scheduleOwnerDetectionIfNeeded() {
       if (stopped || !allowedHandles || allowedHandles.length === 0) return;
       if (getCurrentChannelHandle()) return;
+
+      // In YouTube Studio or popout chat, parent DOM is cross-origin/absent; resolve via ?v=<videoId>
+      if (typeof resolveVideoOwner === 'function' && !ownerLookupAttempted && extractVideoIdFromLocation(win)) {
+        ensureChannelHandleResolved();
+      }
+
       if (ownerRetryTimer !== null || ownerRetries >= OBSERVER.MAX_OWNER_RETRIES) return;
 
       ownerRetryTimer = setTimeoutImpl(() => {
@@ -332,6 +416,7 @@
       setEnabled,
       setAllowedHandles,
       getCurrentChannelHandle,
+      ensureChannelHandleResolved,
       canConvertNow,
       processMessage,
       processExistingMessages,
@@ -342,6 +427,7 @@
   return Object.freeze({
     isMessageRenderer,
     findChatContainer,
+    extractVideoIdFromLocation,
     extractCurrentChannelHandle,
     isConversionAllowed,
     updateAuthorNode,

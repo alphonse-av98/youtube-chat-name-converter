@@ -184,3 +184,60 @@ test('chat: ChatController converts existing & observed messages and reverts whe
   controller.stop();
   assert.equal(disconnected, true);
 });
+
+test('chat: YouTube Studio resolves video owner via URL video ID when parent DOM has no watch owner link', async () => {
+  assert.equal(
+    chat.extractVideoIdFromLocation({
+      location: { search: '?v=abc123XYZ00&dark_theme=1', pathname: '/live_chat' },
+    }),
+    'abc123XYZ00'
+  );
+  assert.equal(
+    chat.extractVideoIdFromLocation({
+      location: { search: '?continuation=xyz', pathname: '/live_chat' },
+      parent: {
+        location: { search: '', pathname: '/video/stuDIO_9876/livestreaming' },
+      },
+    }),
+    'stuDIO_9876'
+  );
+
+  const author = createMockElement('span', { textContent: '@viewer1' });
+  author.id = 'author-name';
+  const msg = createMockElement('yt-live-chat-text-message-renderer', { children: [author] });
+  const container = createMockElement('div', { children: [msg] });
+
+  const mockDoc = {
+    querySelector(sel) {
+      return sel === 'yt-live-chat-item-list-renderer #items' ? container : null;
+    },
+  };
+  const studioWin = {
+    location: { search: '?v=stuDIO_9876', pathname: '/live_chat' },
+    parent: {
+      location: { search: '', pathname: '/video/stuDIO_9876/livestreaming' },
+      document: { querySelector: () => null },
+    },
+  };
+
+  let resolvedVideoId = null;
+  const controller = chat.createChatController({
+    document: mockDoc,
+    window: studioWin,
+    cache: { getSync: () => 'ビューアー1' },
+    fetcher: { resolveChannelName: async () => 'ビューアー1' },
+    resolveVideoOwner: async (videoId) => {
+      resolvedVideoId = videoId;
+      return '@MyStudioChannel';
+    },
+    MutationObserver: null,
+  });
+
+  controller.start();
+  controller.setAllowedHandles(['@mystudiochannel']);
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(resolvedVideoId, 'stuDIO_9876');
+  assert.equal(author.textContent, 'ビューアー1');
+  controller.stop();
+});

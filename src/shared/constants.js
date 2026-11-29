@@ -33,6 +33,7 @@
     'ytd-watch-metadata #owner #channel-name a[href^="/@"]',
     '#owner #channel-name a[href^="/@"]',
     'ytd-video-owner-renderer a[href^="/@"]',
+    'a[href^="https://www.youtube.com/@"]',
   ];
 
   return Object.freeze({
@@ -45,6 +46,8 @@
     }),
     MESSAGES: Object.freeze({
       GET_CONTEXT: 'YCNC_GET_CONTEXT',
+      FETCH_CHANNEL_NAME: 'YCNC_FETCH_CHANNEL_NAME',
+      RESOLVE_VIDEO_OWNER: 'YCNC_RESOLVE_VIDEO_OWNER',
     }),
     CACHE: Object.freeze({
       TTL_MS: 30 * 24 * 60 * 60 * 1000, // 30 days

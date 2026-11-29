@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YouTube Chat Name Converter",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A Chrome extension that converts YouTube handles (e.g., @user-id) back to original channel names in the live chat.",
   "icons": {
     "16": "icons/icon16.png",
@@ -17,11 +17,16 @@
       "128": "icons/icon128.png"
     }
   },
+  "background": {
+    "service_worker": "src/background/service-worker.js"
+  },
   "content_scripts": [
     {
       "matches": [
         "https://www.youtube.com/live_chat*",
-        "https://www.youtube.com/live_chat_replay*"
+        "https://www.youtube.com/live_chat_replay*",
+        "https://studio.youtube.com/live_chat*",
+        "https://studio.youtube.com/live_chat_replay*"
       ],
       "js": [
         "src/shared/constants.js",
@@ -39,5 +44,6 @@
     "page": "options.html",
     "open_in_tab": true
   },
-  "permissions": ["storage"]
+  "permissions": ["storage"],
+  "host_permissions": ["https://www.youtube.com/*"]
 }

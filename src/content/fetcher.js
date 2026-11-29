@@ -17,6 +17,29 @@
   const OG_TITLE_REVERSED_REGEX =
     /<meta\s+[^>]*content=["']([^"']*)["'][^>]*property=["']og:title["'][^>]*>/i;
   const YOUTUBE_TITLE_SUFFIX_REGEX = /\s+-\s+YouTube$/;
+  const OWNER_PROFILE_URL_REGEX =
+    /"ownerProfileUrl"\s*:\s*"https?:\\?\/\\?\/(?:www\.)?youtube\.com\\?\/(@[^"\\]+)"/i;
+  const ITEMPROP_OWNER_URL_REGEX =
+    /<link[^>]+itemprop=["']url["'][^>]+href=["']https?:\/\/(?:www\.)?youtube\.com\/(@[^"']+)["']/i;
+  const ITEMPROP_OWNER_URL_REVERSED_REGEX =
+    /<link[^>]+href=["']https?:\/\/(?:www\.)?youtube\.com\/(@[^"']+)["'][^>]+itemprop=["']url["']/i;
+
+  /**
+   * Extracts the stream owner's handle from YouTube watch page HTML (Trusted Types safe).
+   * @param {string} html
+   * @returns {string | null}
+   */
+  function extractOwnerHandleFromWatchHtml(html) {
+    if (typeof html !== 'string' || !html) return null;
+
+    const match =
+      html.match(OWNER_PROFILE_URL_REGEX) ||
+      html.match(ITEMPROP_OWNER_URL_REGEX) ||
+      html.match(ITEMPROP_OWNER_URL_REVERSED_REGEX);
+
+    if (!match) return null;
+    return handleUtils.parseHandleInput(match[1]);
+  }
 
   /**
    * Extracts a YouTube channel name from channel page HTML without DOM parsing (Trusted Types safe).
@@ -111,6 +134,7 @@
   function createChannelNameFetcher(options) {
     const cache = options.cache;
     const fetchImpl = options.fetchImpl || ((url, init) => fetch(url, init));
+    const remoteFetchChannelName = options.remoteFetchChannelName || null;
     const maxConcurrent = options.maxConcurrent ?? FETCH.MAX_CONCURRENT_REQUESTS;
     const timeoutMs = options.timeoutMs ?? FETCH.TIMEOUT_MS;
     const origin = options.origin || FETCH.YOUTUBE_ORIGIN;
@@ -119,6 +143,15 @@
     const inFlight = new Map();
 
     async function fetchChannelPage(handle) {
+      if (typeof remoteFetchChannelName === 'function') {
+        try {
+          return await remoteFetchChannelName(handle);
+        } catch (err) {
+          console.warn(`[YCNC] Remote fetch failed for ${handle}:`, err);
+          return null;
+        }
+      }
+
       const url = handleUtils.buildChannelUrl(handle, origin);
       if (!url) return null;
 
@@ -199,6 +232,7 @@
 
   return Object.freeze({
     extractChannelNameFromHtml,
+    extractOwnerHandleFromWatchHtml,
     createRequestQueue,
     createChannelNameFetcher,
   });

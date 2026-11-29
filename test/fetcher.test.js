@@ -118,3 +118,36 @@ test('fetcher: deduplicates in-flight requests, cleans up promises, and retries 
   assert.equal(fetchCalls, 2);
   assert.equal(fetcher.getInFlightCount(), 0);
 });
+
+test('fetcher: extractOwnerHandleFromWatchHtml extracts owner handle and remoteFetchChannelName delegates cleanly', async () => {
+  assert.equal(
+    fetcherModule.extractOwnerHandleFromWatchHtml(
+      '{"ownerProfileUrl":"https:\\/\\/www.youtube.com\\/@StudioHost"}'
+    ),
+    '@StudioHost'
+  );
+  assert.equal(
+    fetcherModule.extractOwnerHandleFromWatchHtml(
+      '<link itemprop="url" href="https://www.youtube.com/@MetaHost">'
+    ),
+    '@MetaHost'
+  );
+
+  const cache = cacheModule.createChannelNameCache({
+    storageArea: createInMemoryStorageArea(),
+  });
+  let remoteCalls = 0;
+  const fetcher = fetcherModule.createChannelNameFetcher({
+    cache,
+    remoteFetchChannelName: async (handle) => {
+      remoteCalls++;
+      return handle === '@viewer' ? 'Viewer Name' : null;
+    },
+  });
+
+  assert.equal(await fetcher.resolveChannelName('@viewer'), 'Viewer Name');
+  assert.equal(remoteCalls, 1);
+  // Second call hits memory cache without another background message
+  assert.equal(await fetcher.resolveChannelName('@viewer'), 'Viewer Name');
+  assert.equal(remoteCalls, 1);
+});
